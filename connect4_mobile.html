@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>Connect 4 — Phone</title>
+<script src="https://cdn.jsdelivr.net/npm/ably@2/ably.min.js"></script>
+<style>
+  :root {
+    --red: #ff5252;
+    --yellow: #ffd740;
+    --empty: #1a1a2e;
+    --bg: #0d0d1a;
+    --surface: #16213e;
+    --border: #1a1a3e;
+    --text: #e0e0ff;
+    --muted: #6666aa;
+    --accent: #7c4dff;
+    --accent2: #00e5ff;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: 'Courier New', monospace;
+    min-height: 100dvh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 20px 12px 32px;
+    gap: 14px;
+  }
+
+  h1 {
+    font-size: 1.6rem;
+    font-weight: 700;
+    letter-spacing: 4px;
+    color: var(--accent2);
+    text-shadow: 0 0 20px rgba(0,229,255,0.3);
+  }
+  .subtitle { color: var(--muted); font-size: 0.72rem; letter-spacing: 2px; }
+
+  /* connection pill */
+  .pill {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 20px;
+    padding: 6px 14px;
+    font-size: 0.75rem;
+    letter-spacing: 1px;
+  }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: #333; transition: background 0.3s; }
+  .dot.ok  { background: #00e676; box-shadow: 0 0 6px #00e676; }
+  .dot.err { background: #ff1744; }
+
+  /* status */
+  #status-box {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 10px 20px;
+    font-size: 0.88rem;
+    letter-spacing: 1px;
+    text-align: center;
+    width: 100%;
+    max-width: 400px;
+    min-height: 40px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: border-color 0.3s, color 0.3s;
+  }
+  #status-box.thinking { border-color: var(--accent2); color: var(--accent2); }
+  #status-box.win  { border-color: var(--red);    color: var(--red);    font-weight: 700; }
+  #status-box.lose { border-color: var(--yellow); color: var(--yellow); font-weight: 700; }
+
+  /* board */
+  #board-wrap {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 10px;
+    width: 100%;
+    max-width: 400px;
+  }
+  #board {
+    display: grid;
+    grid-template-columns: repeat(7, 1fr);
+    gap: 5px;
+  }
+  .cell {
+    aspect-ratio: 1;
+    border-radius: 50%;
+    background: var(--empty);
+    border: 2px solid #1a1a3e;
+    transition: background 0.25s, box-shadow 0.25s;
+  }
+  .cell.red    { background: var(--red);    border-color: #c62828; box-shadow: 0 0 8px rgba(255,82,82,0.5); }
+  .cell.yellow { background: var(--yellow); border-color: #f9a825; box-shadow: 0 0 8px rgba(255,215,64,0.5); }
+
+  /* column buttons */
+  #buttons {
+    display: grid;
+    grid-template-columns: repeat(7, 1fr);
+    gap: 5px;
+    width: 100%;
+    max-width: 400px;
+  }
+  .col-btn {
+    background: var(--surface);
+    border: 1px solid var(--accent);
+    border-radius: 8px;
+    color: var(--accent2);
+    font-family: 'Courier New', monospace;
+    font-size: 1rem;
+    font-weight: 700;
+    padding: 14px 0;
+    cursor: pointer;
+    transition: background 0.15s, transform 0.1s;
+    touch-action: manipulation;
+  }
+  .col-btn:active  { background: var(--accent); color: white; transform: scale(0.93); }
+  .col-btn:disabled { opacity: 0.25; cursor: not-allowed; border-color: var(--border); color: var(--muted); transform: none; }
+
+  /* reset */
+  #reset-btn {
+    background: transparent;
+    border: 1px solid var(--muted);
+    border-radius: 10px;
+    color: var(--muted);
+    font-family: 'Courier New', monospace;
+    font-size: 0.8rem;
+    letter-spacing: 2px;
+    padding: 8px 22px;
+    cursor: pointer;
+    touch-action: manipulation;
+  }
+  #reset-btn:active { border-color: var(--accent2); color: var(--accent2); }
+</style>
+</head>
+<body>
+
+<h1>CONNECT 4</h1>
+<div class="subtitle">PHONE CONTROLLER</div>
+
+<div class="pill">
+  <div class="dot" id="conn-dot"></div>
+  <span id="conn-label">Connecting…</span>
+</div>
+
+<div id="status-box">Waiting for desktop…</div>
+
+<div id="board-wrap">
+  <div id="board"></div>
+</div>
+
+<div id="buttons"></div>
+
+<button id="reset-btn">RESET GAME</button>
+
+<script>
+const ABLY_KEY = "l1c66g.gL9U8Q:rr6GSsb4NgouPVOR0O6s0kfXfI4FTN7VR6dSFHsVqMI";
+const CHANNEL  = "connect4";
+const ROWS = 6, COLS = 7;
+
+let board = Array.from({length: ROWS}, () => Array(COLS).fill(0));
+let gameOver = false;
+
+// ── DOM ───────────────────────────────────────────────────────────────────
+const boardEl   = document.getElementById('board');
+const buttonsEl = document.getElementById('buttons');
+const statusBox = document.getElementById('status-box');
+const connDot   = document.getElementById('conn-dot');
+const connLabel = document.getElementById('conn-label');
+
+// Build board cells top→bottom
+const cells = [];
+for (let r = ROWS - 1; r >= 0; r--) {
+  for (let c = 0; c < COLS; c++) {
+    const d = document.createElement('div');
+    d.className = 'cell';
+    boardEl.appendChild(d);
+    cells.push({r, c, el: d});
+  }
+}
+
+// Build column buttons
+for (let c = 0; c < COLS; c++) {
+  const btn = document.createElement('button');
+  btn.className = 'col-btn';
+  btn.textContent = c + 1;
+  btn.dataset.col = c;
+  btn.addEventListener('click', () => sendMove(c));
+  buttonsEl.appendChild(btn);
+}
+
+document.getElementById('reset-btn').addEventListener('click', () => {
+  channel.publish('reset', {});
+});
+
+// ── render ────────────────────────────────────────────────────────────────
+function renderBoard(b) {
+  cells.forEach(({r, c, el}) => {
+    const v = b[r][c];
+    el.className = 'cell' + (v===1?' red': v===2?' yellow':'');
+  });
+  const valid = [];
+  for (let c = 0; c < COLS; c++) {
+    if (b[ROWS-1][c] === 0) valid.push(c);
+  }
+  document.querySelectorAll('.col-btn').forEach(btn => {
+    btn.disabled = gameOver || !valid.includes(parseInt(btn.dataset.col));
+  });
+}
+
+function setStatus(txt, cls='') {
+  statusBox.textContent = txt;
+  statusBox.className = cls;
+}
+
+// ── Ably ──────────────────────────────────────────────────────────────────
+const ably = new Ably.Realtime(ABLY_KEY);
+const channel = ably.channels.get(CHANNEL);
+
+ably.connection.on('connected', () => {
+  connDot.className = 'dot ok';
+  connLabel.textContent = 'Connected';
+  setStatus('Connected — waiting for your turn');
+});
+ably.connection.on('disconnected', () => {
+  connDot.className = 'dot err';
+  connLabel.textContent = 'Disconnected…';
+});
+
+// Receive board state from desktop
+channel.subscribe('state', (msg) => {
+  const d = msg.data;
+  board    = d.board;
+  gameOver = d.game_over;
+  renderBoard(board);
+  const lower = d.status.toLowerCase();
+  const cls = lower.includes('thinking') ? 'thinking'
+            : lower.includes('you win')  ? 'win'
+            : lower.includes('ai wins')  ? 'lose'
+            : '';
+  setStatus(d.status, cls);
+});
+
+function sendMove(col) {
+  if (gameOver) return;
+  channel.publish('phone-move', { col });
+  setStatus('Move sent — waiting for AI…', 'thinking');
+  document.querySelectorAll('.col-btn').forEach(b => b.disabled = true);
+}
+
+// Initial render
+renderBoard(board);
+</script>
+</body>
+</html>
